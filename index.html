@@ -1,0 +1,1052 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Hand Gesture Controller</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&family=Share+Tech+Mono&display=swap"
+        rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js"></script>
+    <style>
+        :root {
+            --neon: #00ffe7;
+            --neon2: #ff00c8;
+            --bg: #04060f;
+            --surface: #080d1a;
+            --surface2: #0d1525;
+            --border: rgba(0, 255, 231, 0.15);
+            --text: #c8e6ff;
+            --muted: #3a5070;
+            --font: 'Orbitron', monospace;
+            --mono: 'Share Tech Mono', monospace;
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        body {
+            background: var(--bg);
+            color: var(--text);
+            font-family: var(--mono);
+            min-height: 100vh;
+            overflow-x: hidden;
+        }
+
+        /* scanline effect */
+        body::before {
+            content: '';
+            position: fixed;
+            inset: 0;
+            background: repeating-linear-gradient(0deg, transparent, transparent 2px, rgba(0, 0, 0, 0.03) 2px, rgba(0, 0, 0, 0.03) 4px);
+            pointer-events: none;
+            z-index: 9999;
+        }
+
+        /* virtual cursor */
+        #virtual-cursor {
+            position: fixed;
+            width: 28px;
+            height: 28px;
+            border: 2px solid var(--neon);
+            border-radius: 50%;
+            pointer-events: none;
+            z-index: 9998;
+            transform: translate(-50%, -50%);
+            transition: width 0.1s, height 0.1s, border-color 0.1s;
+            box-shadow: 0 0 12px var(--neon), 0 0 24px rgba(0, 255, 231, 0.3);
+            display: none;
+        }
+
+        #virtual-cursor::after {
+            content: '';
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            width: 4px;
+            height: 4px;
+            background: var(--neon);
+            border-radius: 50%;
+            box-shadow: 0 0 6px var(--neon);
+        }
+
+        #virtual-cursor.pinch {
+            width: 16px;
+            height: 16px;
+            border-color: var(--neon2);
+            box-shadow: 0 0 16px var(--neon2);
+        }
+
+        #virtual-cursor.click-fx {
+            animation: cursorClick 0.2s ease-out;
+        }
+
+        @keyframes cursorClick {
+            0% {
+                transform: translate(-50%, -50%) scale(1);
+            }
+
+            50% {
+                transform: translate(-50%, -50%) scale(2);
+                opacity: 0.5;
+            }
+
+            100% {
+                transform: translate(-50%, -50%) scale(1);
+                opacity: 1;
+            }
+        }
+
+        /* nav */
+        nav {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 1rem 2rem;
+            border-bottom: 1px solid var(--border);
+            background: rgba(4, 6, 15, 0.9);
+            position: sticky;
+            top: 0;
+            z-index: 100;
+            backdrop-filter: blur(10px);
+        }
+
+        nav .logo {
+            font-family: var(--font);
+            font-size: 1rem;
+            font-weight: 900;
+            color: var(--neon);
+            letter-spacing: 0.2em;
+            text-shadow: 0 0 20px var(--neon);
+        }
+
+        .nav-tabs {
+            display: flex;
+            gap: 4px;
+            background: var(--surface2);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 4px;
+        }
+
+        .nav-tab {
+            padding: 8px 20px;
+            border-radius: 6px;
+            cursor: pointer;
+            font-family: var(--font);
+            font-size: 0.7rem;
+            font-weight: 700;
+            letter-spacing: 0.1em;
+            color: var(--muted);
+            transition: all 0.2s;
+            border: none;
+            background: transparent;
+        }
+
+        .nav-tab.active {
+            background: var(--neon);
+            color: var(--bg);
+            box-shadow: 0 0 16px rgba(0, 255, 231, 0.4);
+        }
+
+        /* pages */
+        .page {
+            display: none;
+            padding: 2rem;
+        }
+
+        .page.active {
+            display: block;
+        }
+
+        /* camera section */
+        .cam-layout {
+            display: grid;
+            grid-template-columns: 1fr 340px;
+            gap: 1.5rem;
+            max-width: 1100px;
+            margin: 0 auto;
+        }
+
+        .cam-wrap {
+            position: relative;
+            aspect-ratio: 4/3;
+            border-radius: 12px;
+            overflow: hidden;
+            border: 1px solid var(--border);
+            background: #000;
+            box-shadow: 0 0 40px rgba(0, 255, 231, 0.05);
+        }
+
+        #video {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            transform: scaleX(-1);
+            display: block;
+        }
+
+        #canvas {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            transform: scaleX(-1);
+        }
+
+        .cam-overlay-top {
+            position: absolute;
+            top: 12px;
+            left: 12px;
+            right: 12px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .gesture-badge {
+            background: rgba(0, 0, 0, 0.7);
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            padding: 5px 12px;
+            font-size: 0.7rem;
+            color: var(--neon);
+            letter-spacing: 0.1em;
+            backdrop-filter: blur(8px);
+        }
+
+        .rec-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: #e24b4a;
+            box-shadow: 0 0 8px #e24b4a;
+            animation: blink 1s infinite;
+        }
+
+        @keyframes blink {
+
+            0%,
+            100% {
+                opacity: 1
+            }
+
+            50% {
+                opacity: 0.3
+            }
+        }
+
+        /* sidebar */
+        .sidebar {
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+        }
+
+        .stat-card {
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 14px 16px;
+        }
+
+        .stat-label {
+            font-size: 0.6rem;
+            color: var(--muted);
+            letter-spacing: 0.2em;
+            text-transform: uppercase;
+            margin-bottom: 6px;
+        }
+
+        .stat-value {
+            font-family: var(--font);
+            font-size: 1.6rem;
+            font-weight: 700;
+            color: var(--neon);
+            text-shadow: 0 0 16px rgba(0, 255, 231, 0.5);
+        }
+
+        .vol-wrap {
+            margin-top: 8px;
+            height: 4px;
+            background: rgba(255, 255, 255, 0.06);
+            border-radius: 2px;
+            overflow: hidden;
+        }
+
+        .vol-fill {
+            height: 100%;
+            background: linear-gradient(90deg, var(--neon), var(--neon2));
+            border-radius: 2px;
+            transition: width 0.1s;
+            width: 50%;
+        }
+
+        .gesture-list {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+
+        .gesture-item {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 8px 12px;
+            background: var(--surface2);
+            border-radius: 8px;
+            border: 1px solid transparent;
+            font-size: 0.72rem;
+            transition: all 0.2s;
+        }
+
+        .gesture-item.active-gesture {
+            border-color: var(--neon);
+            box-shadow: 0 0 12px rgba(0, 255, 231, 0.15);
+        }
+
+        .g-icon {
+            font-size: 1.1rem;
+            width: 24px;
+            text-align: center;
+        }
+
+        .g-name {
+            color: var(--neon2);
+            font-weight: 600;
+            font-size: 0.65rem;
+            letter-spacing: 0.05em;
+        }
+
+        .g-desc {
+            color: var(--muted);
+            font-size: 0.62rem;
+        }
+
+        .start-btn {
+            width: 100%;
+            padding: 14px;
+            background: transparent;
+            border: 1px solid var(--neon);
+            color: var(--neon);
+            font-family: var(--font);
+            font-size: 0.75rem;
+            font-weight: 700;
+            letter-spacing: 0.2em;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: all 0.2s;
+            text-transform: uppercase;
+            box-shadow: 0 0 20px rgba(0, 255, 231, 0.1);
+        }
+
+        .start-btn:hover {
+            background: rgba(0, 255, 231, 0.08);
+            box-shadow: 0 0 30px rgba(0, 255, 231, 0.2);
+        }
+
+        .start-btn:disabled {
+            opacity: 0.4;
+            cursor: not-allowed;
+        }
+
+        .status-txt {
+            text-align: center;
+            font-size: 0.65rem;
+            color: var(--muted);
+            letter-spacing: 0.1em;
+        }
+
+        .status-txt.ok {
+            color: #34d399;
+        }
+
+        .status-txt.err {
+            color: #f87171;
+        }
+
+        /* GAME PAGE */
+        #game-canvas-wrap {
+            position: relative;
+            max-width: 800px;
+            margin: 0 auto;
+            border-radius: 12px;
+            overflow: hidden;
+            border: 1px solid var(--border);
+            box-shadow: 0 0 40px rgba(0, 255, 231, 0.05);
+        }
+
+        #game-canvas {
+            display: block;
+            width: 100%;
+            background: var(--bg);
+        }
+
+        .game-hud {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            max-width: 800px;
+            margin: 0 auto 1rem;
+            gap: 12px;
+        }
+
+        .hud-card {
+            flex: 1;
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 10px 16px;
+            text-align: center;
+        }
+
+        .hud-label {
+            font-size: 0.55rem;
+            color: var(--muted);
+            letter-spacing: 0.2em;
+            margin-bottom: 4px;
+        }
+
+        .hud-value {
+            font-family: var(--font);
+            font-size: 1.3rem;
+            font-weight: 700;
+            color: var(--neon);
+        }
+
+        .game-overlay {
+            position: absolute;
+            inset: 0;
+            background: rgba(4, 6, 15, 0.92);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 1.5rem;
+            backdrop-filter: blur(4px);
+        }
+
+        .game-overlay h2 {
+            font-family: var(--font);
+            font-size: 2rem;
+            color: var(--neon);
+            text-shadow: 0 0 30px var(--neon);
+            letter-spacing: 0.2em;
+        }
+
+        .game-overlay p {
+            font-size: 0.85rem;
+            color: var(--muted);
+            letter-spacing: 0.1em;
+            text-align: center;
+            max-width: 320px;
+        }
+
+        .game-btn {
+            padding: 12px 32px;
+            background: transparent;
+            border: 1px solid var(--neon);
+            color: var(--neon);
+            font-family: var(--font);
+            font-size: 0.8rem;
+            font-weight: 700;
+            letter-spacing: 0.2em;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: all 0.2s;
+            box-shadow: 0 0 20px rgba(0, 255, 231, 0.1);
+        }
+
+        .game-btn:hover {
+            background: rgba(0, 255, 231, 0.1);
+            box-shadow: 0 0 30px rgba(0, 255, 231, 0.3);
+        }
+
+        .game-instructions {
+            max-width: 800px;
+            margin: 1rem auto 0;
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 10px;
+        }
+
+        .inst-card {
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 10px 14px;
+            font-size: 0.68rem;
+            color: var(--muted);
+        }
+
+        .inst-card strong {
+            display: block;
+            color: var(--neon2);
+            margin-bottom: 3px;
+            font-size: 0.65rem;
+            letter-spacing: 0.05em;
+        }
+
+        .page-title {
+            font-family: var(--font);
+            font-size: 0.75rem;
+            color: var(--neon);
+            letter-spacing: 0.3em;
+            text-transform: uppercase;
+            margin-bottom: 1.5rem;
+            opacity: 0.7;
+        }
+
+        /* camera not started warning for game */
+        .cam-warning {
+            background: rgba(251, 191, 36, 0.08);
+            border: 1px solid rgba(251, 191, 36, 0.3);
+            border-radius: 8px;
+            padding: 10px 16px;
+            font-size: 0.72rem;
+            color: #fbbf24;
+            text-align: center;
+            max-width: 800px;
+            margin: 0 auto 1rem;
+            display: none;
+        }
+    </style>
+</head>
+
+<body>
+
+    <div id="virtual-cursor"></div>
+
+    <nav>
+        <div class="logo">GESTURELAB</div>
+        <div class="nav-tabs">
+            <button class="nav-tab active" onclick="switchPage('controller')">CONTROLLER</button>
+            <button class="nav-tab" onclick="switchPage('game')">ASTEROID GAME</button>
+        </div>
+    </nav>
+
+    <!-- CONTROLLER PAGE -->
+    <div id="page-controller" class="page active">
+        <p class="page-title">// hand gesture controller — virtual cursor + volume</p>
+        <div class="cam-layout">
+            <div>
+                <div class="cam-wrap">
+                    <video id="video" playsinline autoplay muted></video>
+                    <canvas id="canvas"></canvas>
+                    <div class="cam-overlay-top">
+                        <div class="gesture-badge" id="gesture-badge">no hand</div>
+                        <div class="rec-dot" id="rec-dot" style="display:none"></div>
+                    </div>
+                </div>
+                <div style="margin-top:10px; display:flex; gap:10px;">
+                    <button class="start-btn" id="startBtn" onclick="startCamera()">ENABLE CAMERA</button>
+                </div>
+                <p class="status-txt" id="statusTxt" style="margin-top:8px;">Click to start hand tracking</p>
+            </div>
+
+            <div class="sidebar">
+                <div class="stat-card">
+                    <div class="stat-label">Volume</div>
+                    <div class="stat-value" id="volVal">50%</div>
+                    <div class="vol-wrap">
+                        <div class="vol-fill" id="volFill"></div>
+                    </div>
+                </div>
+                <div class="stat-card" style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+                    <div>
+                        <div class="stat-label">Cursor X</div>
+                        <div class="stat-value" style="font-size:1.2rem" id="curX">--</div>
+                    </div>
+                    <div>
+                        <div class="stat-label">Cursor Y</div>
+                        <div class="stat-value" style="font-size:1.2rem" id="curY">--</div>
+                    </div>
+                </div>
+
+                <div class="stat-card">
+                    <div class="stat-label" style="margin-bottom:10px;">Gestures</div>
+                    <div class="gesture-list">
+                        <div class="gesture-item" id="g-open"><span class="g-icon">🖐</span>
+                            <div>
+                                <div class="g-name">OPEN PALM</div>
+                                <div class="g-desc">Move virtual cursor</div>
+                            </div>
+                        </div>
+                        <div class="gesture-item" id="g-pinch"><span class="g-icon">🤌</span>
+                            <div>
+                                <div class="g-name">PINCH</div>
+                                <div class="g-desc">Control volume</div>
+                            </div>
+                        </div>
+                        <div class="gesture-item" id="g-fist"><span class="g-icon">✊</span>
+                            <div>
+                                <div class="g-name">FIST</div>
+                                <div class="g-desc">Click / select</div>
+                            </div>
+                        </div>
+                        <div class="gesture-item" id="g-point"><span class="g-icon">☝️</span>
+                            <div>
+                                <div class="g-name">POINT UP</div>
+                                <div class="g-desc">Max volume</div>
+                            </div>
+                        </div>
+                        <div class="gesture-item" id="g-peace"><span class="g-icon">✌️</span>
+                            <div>
+                                <div class="g-name">PEACE</div>
+                                <div class="g-desc">Switch to game tab</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- GAME PAGE -->
+    <div id="page-game" class="page">
+        <p class="page-title">// asteroid dodge — control with open palm | shoot with fist</p>
+        <div class="cam-warning" id="camWarning">⚠ Camera not started! Go to CONTROLLER tab and enable camera first.
+        </div>
+
+        <div class="game-hud">
+            <div class="hud-card">
+                <div class="hud-label">SCORE</div>
+                <div class="hud-value" id="scoreVal">0</div>
+            </div>
+            <div class="hud-card">
+                <div class="hud-label">LIVES</div>
+                <div class="hud-value" id="livesVal">❤️❤️❤️</div>
+            </div>
+            <div class="hud-card">
+                <div class="hud-label">LEVEL</div>
+                <div class="hud-value" id="levelVal">1</div>
+            </div>
+            <div class="hud-card">
+                <div class="hud-label">GESTURE</div>
+                <div class="hud-value" style="font-size:0.75rem;padding-top:4px" id="gameGesture">--</div>
+            </div>
+        </div>
+
+        <div id="game-canvas-wrap">
+            <canvas id="game-canvas" width="800" height="500"></canvas>
+            <div class="game-overlay" id="game-overlay">
+                <h2>ASTEROID DODGE</h2>
+                <p>Use your hand to control the spaceship.<br>Open palm = move · Fist = shoot laser · Peace ✌ = shield
+                </p>
+                <button class="game-btn" onclick="startGame()">START GAME</button>
+            </div>
+        </div>
+
+        <div class="game-instructions">
+            <div class="inst-card"><strong>🖐 OPEN PALM</strong>Move ship left/right with your hand position</div>
+            <div class="inst-card"><strong>✊ FIST</strong>Shoot laser beam at asteroids</div>
+            <div class="inst-card"><strong>✌️ PEACE SIGN</strong>Activate shield (blocks one hit)</div>
+        </div>
+    </div>
+
+    <script>
+        // ─── State ───────────────────────────────────────────────
+        let cameraStarted = false;
+        let currentGesture = 'none';
+        let volume = 50;
+        let handX = 0.5, handY = 0.5;
+        let shieldActive = false;
+
+        const vc = document.getElementById('virtual-cursor');
+        const video = document.getElementById('video');
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+
+        // ─── Page switching ───────────────────────────────────────
+        function switchPage(name) {
+            document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+            document.querySelectorAll('.nav-tab').forEach(t => t.classList.remove('active'));
+            document.getElementById('page-' + name).classList.add('active');
+            event.target.classList.add('active');
+            if (name === 'game') {
+                document.getElementById('camWarning').style.display = cameraStarted ? 'none' : 'block';
+            }
+        }
+
+        // ─── Gesture helpers ──────────────────────────────────────
+        function dist(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
+
+        function fingersUp(lm) {
+            return [8, 12, 16, 20].map((t, i) => lm[t].y < lm[[6, 10, 14, 18][i]].y);
+        }
+
+        function detectGesture(lm) {
+            const pd = dist(lm[4], lm[8]);
+            if (pd < 0.06) return 'pinch';
+            const up = fingersUp(lm);
+            if (up.every(Boolean)) return 'open';
+            if (up.every(v => !v)) return 'fist';
+            if (up[0] && !up[1] && !up[2] && !up[3]) return 'point';
+            if (up[0] && up[1] && !up[2] && !up[3]) return 'peace';
+            return 'idle';
+        }
+
+        // ─── MediaPipe results ────────────────────────────────────
+        function onResults(results) {
+            canvas.width = video.videoWidth || 640;
+            canvas.height = video.videoHeight || 480;
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            if (!results.multiHandLandmarks || !results.multiHandLandmarks.length) {
+                currentGesture = 'none';
+                document.getElementById('gesture-badge').textContent = 'no hand';
+                vc.style.display = 'none';
+                highlightGesture(null);
+                return;
+            }
+
+            const lm = results.multiHandLandmarks[0];
+            drawConnectors(ctx, lm, HAND_CONNECTIONS, { color: 'rgba(0,255,231,0.4)', lineWidth: 1.5 });
+            drawLandmarks(ctx, lm, { color: '#ff00c8', lineWidth: 1, radius: 3 });
+
+            const gesture = detectGesture(lm);
+            currentGesture = gesture;
+
+            handX = 1 - lm[9].x;
+            handY = lm[9].y;
+
+            const sx = handX * window.innerWidth;
+            const sy = handY * window.innerHeight;
+
+            // virtual cursor
+            vc.style.display = 'block';
+            vc.style.left = sx + 'px';
+            vc.style.top = sy + 'px';
+            vc.className = gesture === 'pinch' ? 'pinch' : '';
+
+            document.getElementById('curX').textContent = Math.round(sx);
+            document.getElementById('curY').textContent = Math.round(sy);
+
+            switch (gesture) {
+                case 'pinch':
+                    const pd = dist(lm[4], lm[8]);
+                    volume = Math.round(Math.min(100, Math.max(0, (1 - pd / 0.35) * 100)));
+                    document.getElementById('volVal').textContent = volume + '%';
+                    document.getElementById('volFill').style.width = volume + '%';
+                    document.getElementById('gesture-badge').textContent = 'pinch — vol: ' + volume + '%';
+                    break;
+                case 'open':
+                    document.getElementById('gesture-badge').textContent = 'open palm — cursor';
+                    break;
+                case 'fist':
+                    document.getElementById('gesture-badge').textContent = 'fist — shoot!';
+                    if (gamePlaying) triggerShoot();
+                    break;
+                case 'point':
+                    volume = 100;
+                    document.getElementById('volVal').textContent = '100%';
+                    document.getElementById('volFill').style.width = '100%';
+                    document.getElementById('gesture-badge').textContent = 'point — max vol';
+                    break;
+                case 'peace':
+                    document.getElementById('gesture-badge').textContent = 'peace — shield!';
+                    shieldActive = true;
+                    break;
+                default:
+                    document.getElementById('gesture-badge').textContent = 'idle';
+                    shieldActive = false;
+            }
+
+            if (gesture !== 'peace') shieldActive = false;
+            highlightGesture(gesture);
+            document.getElementById('gameGesture').textContent = gesture.toUpperCase();
+        }
+
+        function highlightGesture(g) {
+            ['open', 'pinch', 'fist', 'point', 'peace'].forEach(id => {
+                const el = document.getElementById('g-' + id);
+                if (el) el.classList.toggle('active-gesture', id === g);
+            });
+        }
+
+        // ─── Start camera ─────────────────────────────────────────
+        async function startCamera() {
+            const btn = document.getElementById('startBtn');
+            const status = document.getElementById('statusTxt');
+            btn.disabled = true;
+            btn.textContent = 'STARTING...';
+            status.textContent = 'Requesting camera...';
+            status.className = 'status-txt';
+
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+                video.srcObject = stream;
+                await video.play();
+
+                const hands = new Hands({ locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${f}` });
+                hands.setOptions({ maxNumHands: 1, modelComplexity: 1, minDetectionConfidence: 0.75, minTrackingConfidence: 0.65 });
+                hands.onResults(onResults);
+
+                const camera = new Camera(video, {
+                    onFrame: async () => { await hands.send({ image: video }); },
+                    width: 640, height: 480
+                });
+                camera.start();
+                cameraStarted = true;
+
+                btn.textContent = 'CAMERA ACTIVE';
+                status.textContent = 'Show your hand!';
+                status.className = 'status-txt ok';
+                document.getElementById('rec-dot').style.display = 'block';
+            } catch (e) {
+                status.textContent = 'Camera denied! Allow camera in browser settings.';
+                status.className = 'status-txt err';
+                btn.disabled = false;
+                btn.textContent = 'TRY AGAIN';
+            }
+        }
+
+        // ════════════════════════════════════════════════════════════
+        // ASTEROID GAME
+        // ════════════════════════════════════════════════════════════
+        const gc = document.getElementById('game-canvas');
+        const gctx = gc.getContext('2d');
+
+        let gamePlaying = false;
+        let score = 0, lives = 3, level = 1;
+        let ship = { x: 400, y: 420, w: 32, h: 40, shield: false };
+        let asteroids = [];
+        let lasers = [];
+        let particles = [];
+        let lastShoot = 0;
+        let animId;
+        let lastAsteroid = 0;
+        let asteroidInterval = 1800;
+
+        function startGame() {
+            document.getElementById('game-overlay').style.display = 'none';
+            score = 0; lives = 3; level = 1;
+            asteroids = []; lasers = []; particles = [];
+            gamePlaying = true;
+            updateHUD();
+            if (animId) cancelAnimationFrame(animId);
+            gameLoop();
+        }
+
+        function endGame() {
+            gamePlaying = false;
+            const ov = document.getElementById('game-overlay');
+            ov.style.display = 'flex';
+            ov.innerHTML = `
+    <h2>GAME OVER</h2>
+    <p>Final Score: <span style="color:var(--neon);font-family:var(--font);font-size:1.4rem">${score}</span><br>Level reached: ${level}</p>
+    <button class="game-btn" onclick="startGame()">PLAY AGAIN</button>
+  `;
+        }
+
+        function triggerShoot() {
+            const now = Date.now();
+            if (now - lastShoot < 400) return;
+            lastShoot = now;
+            lasers.push({ x: ship.x, y: ship.y - 20, w: 3, h: 18, vy: -14 });
+        }
+
+        function spawnAsteroid() {
+            const sz = 18 + Math.random() * 28;
+            asteroids.push({
+                x: 30 + Math.random() * (gc.width - 60),
+                y: -sz,
+                r: sz,
+                vx: (Math.random() - 0.5) * 2,
+                vy: 1.5 + Math.random() * 1.5 + level * 0.3,
+                rot: 0,
+                rotV: (Math.random() - 0.5) * 0.06,
+                sides: 6 + Math.floor(Math.random() * 4)
+            });
+        }
+
+        function spawnParticles(x, y, color, count) {
+            for (let i = 0; i < count; i++) {
+                const angle = Math.random() * Math.PI * 2;
+                const spd = 1 + Math.random() * 4;
+                particles.push({ x, y, vx: Math.cos(angle) * spd, vy: Math.sin(angle) * spd, life: 1, color });
+            }
+        }
+
+        function updateHUD() {
+            document.getElementById('scoreVal').textContent = score;
+            document.getElementById('livesVal').textContent = '❤️'.repeat(Math.max(0, lives));
+            document.getElementById('levelVal').textContent = level;
+        }
+
+        function gameLoop() {
+            const now = Date.now();
+            gctx.clearRect(0, 0, gc.width, gc.height);
+
+            // stars bg
+            gctx.fillStyle = 'rgba(4,6,15,0.3)';
+            gctx.fillRect(0, 0, gc.width, gc.height);
+
+            // move ship toward hand
+            if (cameraStarted) {
+                const tx = handX * gc.width;
+                ship.x += (tx - ship.x) * 0.12;
+                ship.x = Math.max(20, Math.min(gc.width - 20, ship.x));
+            }
+
+            // spawn asteroids
+            if (now - lastAsteroid > asteroidInterval) {
+                spawnAsteroid();
+                lastAsteroid = now;
+                asteroidInterval = Math.max(600, 1800 - level * 120);
+            }
+
+            // update lasers
+            lasers = lasers.filter(l => l.y > -20);
+            lasers.forEach(l => { l.y += l.vy; });
+
+            // update asteroids
+            asteroids.forEach(a => {
+                a.x += a.vx; a.y += a.vy; a.rot += a.rotV;
+            });
+
+            // collision: laser vs asteroid
+            lasers = lasers.filter(l => {
+                let hit = false;
+                asteroids = asteroids.filter(a => {
+                    const dx = l.x - a.x, dy = l.y - a.y;
+                    if (Math.hypot(dx, dy) < a.r + 5) {
+                        spawnParticles(a.x, a.y, '#00ffe7', 12);
+                        score += Math.round(a.r);
+                        if (score > 0 && score % 200 < Math.round(a.r)) { level++; }
+                        updateHUD();
+                        hit = true;
+                        return false;
+                    }
+                    return true;
+                });
+                return !hit;
+            });
+
+            // collision: asteroid vs ship
+            asteroids = asteroids.filter(a => {
+                if (a.y > gc.height + a.r) return false;
+                const dx = ship.x - a.x, dy = ship.y - a.y;
+                if (Math.hypot(dx, dy) < a.r + 16) {
+                    spawnParticles(a.x, a.y, shieldActive ? '#00ffe7' : '#ff00c8', 16);
+                    if (!shieldActive) { lives--; updateHUD(); }
+                    if (lives <= 0) { endGame(); return false; }
+                    return false;
+                }
+                return true;
+            });
+
+            // draw particles
+            particles = particles.filter(p => p.life > 0);
+            particles.forEach(p => {
+                p.x += p.vx; p.y += p.vy; p.life -= 0.04;
+                gctx.globalAlpha = p.life;
+                gctx.fillStyle = p.color;
+                gctx.beginPath();
+                gctx.arc(p.x, p.y, 2, 0, Math.PI * 2);
+                gctx.fill();
+            });
+            gctx.globalAlpha = 1;
+
+            // draw asteroids
+            asteroids.forEach(a => {
+                gctx.save();
+                gctx.translate(a.x, a.y);
+                gctx.rotate(a.rot);
+                gctx.strokeStyle = '#3a5070';
+                gctx.fillStyle = 'rgba(13,21,37,0.9)';
+                gctx.lineWidth = 1.5;
+                gctx.beginPath();
+                for (let i = 0; i < a.sides; i++) {
+                    const angle = (i / a.sides) * Math.PI * 2;
+                    const r = a.r * (0.8 + Math.sin(i * 2.3) * 0.2);
+                    i === 0 ? gctx.moveTo(Math.cos(angle) * r, Math.sin(angle) * r)
+                        : gctx.lineTo(Math.cos(angle) * r, Math.sin(angle) * r);
+                }
+                gctx.closePath();
+                gctx.fill();
+                gctx.strokeStyle = '#00ffe750';
+                gctx.stroke();
+                gctx.restore();
+            });
+
+            // draw lasers
+            lasers.forEach(l => {
+                gctx.fillStyle = '#00ffe7';
+                gctx.shadowColor = '#00ffe7';
+                gctx.shadowBlur = 8;
+                gctx.fillRect(l.x - l.w / 2, l.y, l.w, l.h);
+                gctx.shadowBlur = 0;
+            });
+
+            // draw ship
+            ship.shield = shieldActive;
+            gctx.save();
+            gctx.translate(ship.x, ship.y);
+
+            if (ship.shield) {
+                gctx.beginPath();
+                gctx.arc(0, 0, 28, 0, Math.PI * 2);
+                gctx.strokeStyle = '#00ffe7';
+                gctx.lineWidth = 2;
+                gctx.shadowColor = '#00ffe7';
+                gctx.shadowBlur = 16;
+                gctx.stroke();
+                gctx.shadowBlur = 0;
+            }
+
+            // ship body
+            gctx.fillStyle = '#0d1525';
+            gctx.strokeStyle = '#00ffe7';
+            gctx.lineWidth = 1.5;
+            gctx.shadowColor = '#00ffe7';
+            gctx.shadowBlur = 10;
+            gctx.beginPath();
+            gctx.moveTo(0, -20);
+            gctx.lineTo(14, 14);
+            gctx.lineTo(0, 8);
+            gctx.lineTo(-14, 14);
+            gctx.closePath();
+            gctx.fill();
+            gctx.stroke();
+
+            // thruster
+            gctx.shadowBlur = 0;
+            gctx.fillStyle = '#ff00c8';
+            gctx.shadowColor = '#ff00c8';
+            gctx.shadowBlur = 8;
+            gctx.beginPath();
+            gctx.moveTo(-6, 14);
+            gctx.lineTo(6, 14);
+            gctx.lineTo(0, 20 + Math.random() * 8);
+            gctx.closePath();
+            gctx.fill();
+            gctx.shadowBlur = 0;
+            gctx.restore();
+
+            // HUD overlay
+            gctx.font = '11px "Share Tech Mono"';
+            gctx.fillStyle = 'rgba(0,255,231,0.3)';
+            gctx.fillText(`HAND: ${cameraStarted ? 'TRACKING' : 'NO CAMERA — use mouse/keyboard'}`, 10, gc.height - 10);
+
+            if (gamePlaying) animId = requestAnimationFrame(gameLoop);
+        }
+
+        // keyboard fallback for game
+        document.addEventListener('keydown', e => {
+            if (!gamePlaying) return;
+            if (e.key === 'ArrowLeft') ship.x = Math.max(20, ship.x - 20);
+            if (e.key === 'ArrowRight') ship.x = Math.min(gc.width - 20, ship.x + 20);
+            if (e.key === ' ') triggerShoot();
+        });
+    </script>
+</body>
+
+</html>
